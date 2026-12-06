@@ -409,6 +409,14 @@ td.num {
   padding: 18px;
 }
 
+.row-clickable {
+  cursor: pointer;
+}
+
+.row-clickable:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
 @media (max-width: 820px) {
   .dashboard-grid {
     grid-template-columns: 1fr;

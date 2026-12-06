@@ -21,6 +21,7 @@ from kripa.web.auth import (
     SessionStore,
     WebAuthConfig,
 )
+from kripa.web.routes_agents import agents_bp
 from kripa.web.routes_paper import paper_bp
 
 
@@ -61,6 +62,11 @@ def create_app(
     paper_scheduler=None,
     market_data_engine=None,
     paper_clock=None,
+    agent_store=None,
+    agent_registry=None,
+    skill_manager=None,
+    tool_registry=None,
+    approval_repository=None,
 ) -> Flask:
     """Create the deny-by-default authenticated Flask application."""
     config = auth_config if auth_config is not None else WebAuthConfig.from_env()
@@ -82,7 +88,13 @@ def create_app(
     app.extensions["kripa_paper_scheduler"] = paper_scheduler
     app.extensions["kripa_market_data_engine"] = market_data_engine
     app.extensions["kripa_paper_clock"] = paper_clock
+    app.extensions["kripa_agent_store"] = agent_store
+    app.extensions["kripa_agent_registry"] = agent_registry
+    app.extensions["kripa_skill_manager"] = skill_manager
+    app.extensions["kripa_tool_registry"] = tool_registry
+    app.extensions["kripa_approval_repository"] = approval_repository
     app.register_blueprint(paper_bp)
+    app.register_blueprint(agents_bp)
 
     @app.before_request
     def _enforce_auth_and_csrf():

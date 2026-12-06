@@ -341,6 +341,180 @@
     });
   }
 
+  function clearNode(node) {
+    while (node && node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function renderEmptyRow(tbodyId, colSpan, message) {
+    var tbody = byId(tbodyId);
+    clearNode(tbody);
+    var tr = document.createElement("tr");
+    var td = makeCell(message, "empty-cell");
+    td.colSpan = colSpan;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+
+  function renderAgentsOverview(data) {
+    setText("ag-total", String(data.total_agents || 0));
+    setText("ag-active", String(data.enabled_agents || 0));
+    setText("ag-skills", String(data.total_skills || 0));
+    setText("ag-tools", String(data.total_tools || 0));
+    setText("ag-runs", String(data.total_runs || 0));
+    setText("ag-approvals", String(data.pending_approvals || 0));
+  }
+
+  function renderAgentDetail(agent) {
+    setText("agent-detail-id", agent.agent_id);
+    var body = byId("agent-detail-body");
+    clearNode(body);
+
+    var rows = [
+      ["Name", agent.name],
+      ["Status", agent.enabled ? "ACTIVE" : "RETIRED"],
+      ["Description", agent.description || "--"],
+      ["Model Preferences", (agent.model_preferences || []).join(", ") || "Configured default"],
+      ["Delegation Depth", String(agent.max_delegation_depth || 0)],
+      ["Assigned Skills", (agent.skill_ids || []).join(", ") || "None"],
+      ["Granted Tools", (agent.tool_ids || []).join(", ") || "None"],
+    ];
+
+    rows.forEach(function (pair) {
+      var row = document.createElement("div");
+      row.className = "kv-row";
+      var lbl = document.createElement("span");
+      lbl.textContent = pair[0];
+      var val = document.createElement("strong");
+      val.textContent = pair[1];
+      row.appendChild(lbl);
+      row.appendChild(val);
+      body.appendChild(row);
+    });
+  }
+
+  function loadAgentDetail(agentId) {
+    setText("agent-detail-id", "Loading...");
+    apiGet("/api/agents/" + encodeURIComponent(agentId)).then(function (data) {
+      if (data && data.agent) {
+        renderAgentDetail(data.agent);
+      }
+    }).catch(function (err) {
+      if (err && err.code === 401) {
+        showLogin(err.message);
+        return;
+      }
+      setText("agent-detail-id", "Error");
+    });
+  }
+
+  function renderAgentsList(data) {
+    var list = data.agents || [];
+    setText("agents-count", String(list.length) + " total");
+    if (!list.length) {
+      renderEmptyRow("agents-tbody", 5, "No agents registered.");
+      return;
+    }
+    var tbody = byId("agents-tbody");
+    clearNode(tbody);
+    list.forEach(function (a) {
+      var tr = document.createElement("tr");
+      tr.className = "row-clickable";
+      tr.appendChild(makeCell(a.agent_id));
+      tr.appendChild(makeCell(a.name));
+      tr.appendChild(makeCell(a.enabled ? "ACTIVE" : "RETIRED", a.enabled ? "pos" : "neg"));
+      tr.appendChild(makeCell(String((a.skill_ids || []).length), "num"));
+      tr.appendChild(makeCell(String((a.tool_ids || []).length), "num"));
+      tr.addEventListener("click", function () {
+        loadAgentDetail(a.agent_id);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderSkills(data) {
+    var list = data.skills || [];
+    setText("skills-count", String(list.length) + " total");
+    if (!list.length) {
+      renderEmptyRow("skills-tbody", 5, "No skills registered.");
+      return;
+    }
+    var tbody = byId("skills-tbody");
+    clearNode(tbody);
+    list.forEach(function (s) {
+      var tr = document.createElement("tr");
+      tr.appendChild(makeCell(s.skill_id));
+      tr.appendChild(makeCell(s.version));
+      tr.appendChild(makeCell(s.enabled ? "ENABLED" : "DISABLED", s.enabled ? "pos" : "neg"));
+      tr.appendChild(makeCell(s.approved ? "YES" : "NO"));
+      tr.appendChild(makeCell((s.assigned_agent_ids || []).join(", ") || "None"));
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderTools(data) {
+    var list = data.tools || [];
+    setText("tools-count", String(list.length) + " total");
+    if (!list.length) {
+      renderEmptyRow("tools-tbody", 5, "No tools registered.");
+      return;
+    }
+    var tbody = byId("tools-tbody");
+    clearNode(tbody);
+    list.forEach(function (t) {
+      var tr = document.createElement("tr");
+      tr.appendChild(makeCell(t.tool_id));
+      tr.appendChild(makeCell(String(t.risk_level || "").toUpperCase()));
+      tr.appendChild(makeCell(t.requires_approval ? "YES" : "NO"));
+      tr.appendChild(makeCell(t.enabled ? "ENABLED" : "DISABLED", t.enabled ? "pos" : "neg"));
+      tr.appendChild(makeCell((t.granted_agent_ids || []).join(", ") || "None"));
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderRuns(data) {
+    var list = (data.runs || []).slice().reverse();
+    setText("runs-count", String(list.length) + " run(s)");
+    if (!list.length) {
+      renderEmptyRow("runs-tbody", 6, "No agent runs recorded.");
+      return;
+    }
+    var tbody = byId("runs-tbody");
+    clearNode(tbody);
+    list.forEach(function (r) {
+      var tr = document.createElement("tr");
+      tr.appendChild(makeCell(r.run_id));
+      tr.appendChild(makeCell(r.agent_id));
+      tr.appendChild(makeCell(r.status));
+      tr.appendChild(makeCell(r.error_summary || r.result_summary || "--"));
+      tr.appendChild(makeCell(r.executed_tool_id || r.pending_tool_id || "--"));
+      tr.appendChild(makeCell(String(r.started_at || r.created_at || "--").slice(0, 19).replace("T", " ")));
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderApprovals(data) {
+    var list = (data.approvals || []).slice().reverse();
+    setText("approvals-count", String(list.length) + " record(s)");
+    if (!list.length) {
+      renderEmptyRow("approvals-tbody", 6, "No approval requests recorded.");
+      return;
+    }
+    var tbody = byId("approvals-tbody");
+    clearNode(tbody);
+    list.forEach(function (ap) {
+      var tr = document.createElement("tr");
+      tr.appendChild(makeCell(ap.approval_id));
+      tr.appendChild(makeCell(ap.status));
+      tr.appendChild(makeCell(ap.agent_id || "--"));
+      tr.appendChild(makeCell(ap.tool_id || "--"));
+      tr.appendChild(makeCell(ap.action || "--"));
+      tr.appendChild(makeCell(String(ap.expires_at || "--").slice(0, 19).replace("T", " ")));
+      tbody.appendChild(tr);
+    });
+  }
+
   function refreshDashboard() {
     setText("last-updated", "Refreshing...");
     showBanner(null, false);
@@ -351,6 +525,12 @@
       apiGet("/api/paper/trades"),
       apiGet("/api/paper/performance"),
       apiGet("/api/paper/status"),
+      apiGet("/api/agents/overview"),
+      apiGet("/api/agents"),
+      apiGet("/api/agents/skills"),
+      apiGet("/api/agents/tools"),
+      apiGet("/api/agents/runs"),
+      apiGet("/api/agents/approvals"),
     ]).then(function (results) {
       renderOverview(results[0]);
       renderRisk(results[1]);
@@ -358,6 +538,12 @@
       renderTrades(results[3]);
       renderPerformance(results[4], results[0]);
       renderStatus(results[5]);
+      renderAgentsOverview(results[6]);
+      renderAgentsList(results[7]);
+      renderSkills(results[8]);
+      renderTools(results[9]);
+      renderRuns(results[10]);
+      renderApprovals(results[11]);
       setText("last-updated", "Updated " + new Date().toLocaleTimeString());
     }).catch(function (err) {
       if (err && err.code === 401) {

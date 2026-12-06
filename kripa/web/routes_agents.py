@@ -1,0 +1,302 @@
+"""Authenticated, strictly read-only Agent Manager API endpoints (Stage D2C)."""
+
+from flask import Blueprint, current_app, jsonify, request
+
+from kripa.agent_manager.contracts import validate_id
+from kripa.agent_manager.registry import AgentNotFoundError, AgentRegistry
+from kripa.agent_manager.skills.manager import SkillManager
+from kripa.agent_manager.store import AgentManagerStore
+from kripa.agent_manager.tools.registry import ToolRegistry
+from kripa.agent_manager.tools.repositories import (
+    AgentManagerApprovalRepository,
+    AgentManagerToolRepository,
+)
+
+
+agents_bp = Blueprint("agents_readonly", __name__, url_prefix="/api/agents")
+
+
+def _get_agent_components():
+    ext = current_app.extensions
+    store = ext.get("kripa_agent_store") or AgentManagerStore()
+    registry = ext.get("kripa_agent_registry") or AgentRegistry(store=store)
+    skills = ext.get("kripa_skill_manager") or SkillManager(store=store)
+    tool_repo = AgentManagerToolRepository(store=store)
+    tool_registry = ext.get("kripa_tool_registry") or ToolRegistry(repository=tool_repo)
+    approval_repo = ext.get("kripa_approval_repository") or AgentManagerApprovalRepository(store=store)
+    return store, registry, skills, tool_registry, approval_repo
+
+
+def _safe_agent_summary(agent):
+    return {
+        "agent_id": agent.agent_id,
+        "name": agent.name,
+        "description": agent.description,
+        "enabled": agent.enabled,
+        "model_preferences": list(agent.model_preferences),
+        "skill_ids": list(agent.skill_ids),
+        "tool_ids": list(agent.tool_ids),
+        "parent_agent_id": agent.parent_agent_id,
+        "max_delegation_depth": agent.max_delegation_depth,
+    }
+
+
+def _safe_skill_summary(skill, assigned_agents):
+    return {
+        "skill_id": skill.skill_id,
+        "name": skill.name,
+        "description": skill.description,
+        "version": skill.version,
+        "source": skill.source,
+        "enabled": skill.enabled,
+        "approved": bool(skill.metadata.get("human_digest_confirmation") is True),
+        "assigned_agent_ids": list(assigned_agents),
+    }
+
+
+def _safe_tool_summary(tool, granted_agents):
+    return {
+        "tool_id": tool.tool_id,
+        "name": tool.name,
+        "description": tool.description,
+        "risk_level": tool.risk_level,
+        "requires_approval": tool.requires_approval,
+        "enabled": tool.enabled,
+        "granted_agent_ids": list(granted_agents),
+    }
+
+
+def _safe_run_summary(run):
+    meta = run.metadata or {}
+    return {
+        "run_id": run.run_id,
+        "agent_id": run.agent_id,
+        "status": run.status,
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "completed_at": run.completed_at,
+        "result_summary": run.result_summary,
+        "error_summary": run.error_summary,
+        "executed_tool_id": meta.get("executed_tool_id"),
+        "pending_tool_id": meta.get("pending_tool_id"),
+        "pending_approval_id": meta.get("pending_approval_id"),
+    }
+
+
+def _safe_approval_summary(approval):
+    return {
+        "approval_id": approval.approval_id,
+        "run_id": approval.run_id,
+        "agent_id": approval.agent_id,
+        "tool_id": approval.tool_id,
+        "action": approval.action,
+        "status": approval.status,
+        "requested_at": approval.requested_at,
+        "expires_at": approval.expires_at,
+        "decided_at": approval.decided_at,
+        "rationale": approval.rationale,
+    }
+
+
+@agents_bp.route("/overview", methods=["GET"])
+def overview():
+    store, registry, skills_mgr, tool_registry, approval_repo = _get_agent_components()
+    agents = registry.list_agents(include_retired=True)
+    skills = skills_mgr.list_skills(include_disabled=True)
+    tools = tool_registry.list_tools(include_disabled=True)
+    snapshot = store.load()
+    approvals = approval_repo.list_approvals()
+
+    return (
+        jsonify(
+            {
+                "total_agents": len(agents),
+                "enabled_agents": sum(1 for a in agents if a.enabled),
+                "disabled_agents": sum(1 for a in agents if not a.enabled),
+                "total_skills": len(skills),
+                "enabled_skills": sum(1 for s in skills if s.enabled),
+                "total_tools": len(tools),
+                "enabled_tools": sum(1 for t in tools if t.enabled),
+                "total_runs": len(snapshot.runs),
+                "waiting_approval_runs": sum(
+                    1 for r in snapshot.runs if r.status == "waiting_approval"
+                ),
+                "pending_approvals": sum(1 for ap in approvals if ap.status == "pending"),
+                "read_only": True,
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("", methods=["GET"])
+def list_agents():
+    _store, registry, _skills, _tools, _approvals = _get_agent_components()
+    agents = registry.list_agents(include_retired=True)
+    return (
+        jsonify(
+            {
+                "agents": [_safe_agent_summary(a) for a in agents],
+                "count": len(agents),
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("/skills", methods=["GET"])
+def list_skills():
+    _store, registry, skills_mgr, _tools, _approvals = _get_agent_components()
+    agents = registry.list_agents(include_retired=True)
+    skills = skills_mgr.list_skills(include_disabled=True)
+    assignments = {}
+    for agent in agents:
+        for sid in agent.skill_ids:
+            assignments.setdefault(sid, []).append(agent.agent_id)
+
+    return (
+        jsonify(
+            {
+                "skills": [
+                    _safe_skill_summary(s, sorted(assignments.get(s.skill_id, ())))
+                    for s in skills
+                ],
+                "count": len(skills),
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("/tools", methods=["GET"])
+def list_tools():
+    _store, registry, _skills, tool_registry, _approvals = _get_agent_components()
+    agents = registry.list_agents(include_retired=True)
+    tools = tool_registry.list_tools(include_disabled=True)
+    grants = {}
+    for agent in agents:
+        for tid in agent.tool_ids:
+            grants.setdefault(tid, []).append(agent.agent_id)
+
+    return (
+        jsonify(
+            {
+                "tools": [
+                    _safe_tool_summary(t, sorted(grants.get(t.tool_id, ())))
+                    for t in tools
+                ],
+                "count": len(tools),
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("/runs", methods=["GET"])
+def list_runs():
+    store, _registry, _skills, _tools, _approvals = _get_agent_components()
+    agent_id_param = request.args.get("agent_id")
+    limit_param = request.args.get("limit")
+
+    if agent_id_param is not None and agent_id_param.strip():
+        try:
+            validate_id(agent_id_param.strip(), "agent_id")
+        except ValueError:
+            return jsonify({"error": "invalid_agent_id"}), 400
+        agent_filter = agent_id_param.strip()
+    else:
+        agent_filter = None
+
+    limit = None
+    if limit_param is not None and limit_param.strip():
+        try:
+            limit = int(limit_param)
+            if limit < 1 or limit > 200:
+                return jsonify({"error": "invalid_limit"}), 400
+        except ValueError:
+            return jsonify({"error": "invalid_limit"}), 400
+
+    snapshot = store.load()
+    runs = list(snapshot.runs)
+    if agent_filter is not None:
+        runs = [r for r in runs if r.agent_id == agent_filter]
+    if limit is not None:
+        runs = runs[-limit:]
+
+    return (
+        jsonify(
+            {
+                "runs": [_safe_run_summary(r) for r in runs],
+                "count": len(runs),
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("/runs/<run_id>", methods=["GET"])
+def get_run(run_id):
+    try:
+        validate_id(run_id, "run_id")
+    except ValueError:
+        return jsonify({"error": "invalid_run_id"}), 400
+
+    store, _registry, _skills, _tools, _approvals = _get_agent_components()
+    snapshot = store.load()
+    for run in snapshot.runs:
+        if run.run_id == run_id:
+            return jsonify({"run": _safe_run_summary(run)}), 200
+    return jsonify({"error": "run_not_found"}), 404
+
+
+@agents_bp.route("/approvals", methods=["GET"])
+def list_approvals():
+    _store, _registry, _skills, _tools, approval_repo = _get_agent_components()
+    approvals = approval_repo.list_approvals()
+    return (
+        jsonify(
+            {
+                "approvals": [_safe_approval_summary(ap) for ap in approvals],
+                "count": len(approvals),
+            }
+        ),
+        200,
+    )
+
+
+@agents_bp.route("/<agent_id>", methods=["GET"])
+def get_agent(agent_id):
+    try:
+        validate_id(agent_id, "agent_id")
+    except ValueError:
+        return jsonify({"error": "invalid_agent_id"}), 400
+
+    _store, registry, skills_mgr, tool_registry, _approvals = _get_agent_components()
+    try:
+        agent = registry.get_agent(agent_id)
+    except AgentNotFoundError:
+        return jsonify({"error": "agent_not_found"}), 404
+
+    skills_by_id = {s.skill_id: s for s in skills_mgr.list_skills(include_disabled=True)}
+    tools_by_id = {t.tool_id: t for t in tool_registry.list_tools(include_disabled=True)}
+
+    assigned_skills = []
+    for sid in agent.skill_ids:
+        skill = skills_by_id.get(sid)
+        if skill is not None:
+            assigned_skills.append(_safe_skill_summary(skill, [agent.agent_id]))
+        else:
+            assigned_skills.append({"skill_id": sid, "missing": True})
+
+    granted_tools = []
+    for tid in agent.tool_ids:
+        tool = tools_by_id.get(tid)
+        if tool is not None:
+            granted_tools.append(_safe_tool_summary(tool, [agent.agent_id]))
+        else:
+            granted_tools.append({"tool_id": tid, "missing": True})
+
+    detail = _safe_agent_summary(agent)
+    detail["assigned_skills"] = assigned_skills
+    detail["granted_tools"] = granted_tools
+    return jsonify({"agent": detail}), 200

@@ -175,6 +175,149 @@
             </table>
           </div>
         </section>
+
+        <!-- Stage D2C: Agent Manager (Read-Only) -->
+        <section class="panel panel-wide" aria-labelledby="sec-agents-overview">
+          <div class="panel-header">
+            <h2 id="sec-agents-overview">Agent Manager (Read-Only)</h2>
+            <span class="badge badge-nse">GOVERNED / NO EXECUTION CONTROLS</span>
+          </div>
+          <div class="kpi-grid" id="agents-kpi-grid">
+            <div class="kpi-card"><span class="kpi-label">Total Agents</span><span class="kpi-value" id="ag-total">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Active Agents</span><span class="kpi-value" id="ag-active">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Skills</span><span class="kpi-value" id="ag-skills">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Tools</span><span class="kpi-value" id="ag-tools">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Total Runs</span><span class="kpi-value" id="ag-runs">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Pending Approvals</span><span class="kpi-value" id="ag-approvals">--</span></div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sec-agents-list">
+          <div class="panel-header">
+            <h2 id="sec-agents-list">Registered Agents</h2>
+            <span class="muted" id="agents-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent ID</th>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th class="num">Skills</th>
+                  <th class="num">Tools</th>
+                </tr>
+              </thead>
+              <tbody id="agents-tbody">
+                <tr><td colspan="5" class="empty-cell">Loading agents...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sec-agent-detail">
+          <div class="panel-header">
+            <h2 id="sec-agent-detail">Agent Details</h2>
+            <span class="muted" id="agent-detail-id">Select an agent</span>
+          </div>
+          <div id="agent-detail-body" class="kv-list">
+            <p class="muted small-note">Click any registered agent to inspect capabilities, assigned skills, and tool grants.</p>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sec-skills-list">
+          <div class="panel-header">
+            <h2 id="sec-skills-list">Skills</h2>
+            <span class="muted" id="skills-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Skill ID</th>
+                  <th>Version</th>
+                  <th>Status</th>
+                  <th>Approved</th>
+                  <th>Assigned To</th>
+                </tr>
+              </thead>
+              <tbody id="skills-tbody">
+                <tr><td colspan="5" class="empty-cell">Loading skills...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sec-tools-list">
+          <div class="panel-header">
+            <h2 id="sec-tools-list">Tool Permissions</h2>
+            <span class="muted" id="tools-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tool ID</th>
+                  <th>Risk</th>
+                  <th>Approval Req</th>
+                  <th>Status</th>
+                  <th>Granted Agents</th>
+                </tr>
+              </thead>
+              <tbody id="tools-tbody">
+                <tr><td colspan="5" class="empty-cell">Loading tools...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel panel-wide" aria-labelledby="sec-runs-list">
+          <div class="panel-header">
+            <h2 id="sec-runs-list">Agent Run History</h2>
+            <span class="muted" id="runs-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Agent</th>
+                  <th>Status</th>
+                  <th>Summary</th>
+                  <th>Tool</th>
+                  <th>Started (UTC)</th>
+                </tr>
+              </thead>
+              <tbody id="runs-tbody">
+                <tr><td colspan="6" class="empty-cell">Loading runs...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel panel-wide" aria-labelledby="sec-approvals-list">
+          <div class="panel-header">
+            <h2 id="sec-approvals-list">Approval Queue</h2>
+            <span class="muted" id="approvals-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Approval ID</th>
+                  <th>Status</th>
+                  <th>Agent</th>
+                  <th>Tool</th>
+                  <th>Action</th>
+                  <th>Expires</th>
+                </tr>
+              </thead>
+              <tbody id="approvals-tbody">
+                <tr><td colspan="6" class="empty-cell">Loading approvals...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </main>
     </div>
   </div>
