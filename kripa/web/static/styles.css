@@ -417,6 +417,43 @@ td.num {
   background: rgba(59, 130, 246, 0.08);
 }
 
+.run-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.run-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.run-form-row label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.run-form-row select,
+.run-form-row textarea {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.run-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 820px) {
   .dashboard-grid {
     grid-template-columns: 1fr;

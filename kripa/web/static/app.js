@@ -3,6 +3,14 @@
 (function () {
   var csrfToken = null;
   var currentUser = null;
+  var activeRunId = null;
+
+  function generateIdempotencyKey() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return "kripa-" + window.crypto.randomUUID();
+    }
+    return "kripa-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 10);
+  }
 
   function byId(id) {
     return document.getElementById(id);
@@ -462,8 +470,90 @@
     });
   }
 
+  function populateRunAgentSelect(agents) {
+    var sel = byId("run-agent-select");
+    if (!sel) {
+      return;
+    }
+    var prev = sel.value;
+    clearNode(sel);
+    var enabledAgents = (agents || []).filter(function (a) { return a.enabled; });
+    if (!enabledAgents.length) {
+      var opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No enabled agents available";
+      sel.appendChild(opt);
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    enabledAgents.forEach(function (a) {
+      var opt = document.createElement("option");
+      opt.value = a.agent_id;
+      opt.textContent = a.agent_id + " (" + a.name + ")";
+      sel.appendChild(opt);
+    });
+    if (prev && enabledAgents.some(function (a) { return a.agent_id === prev; })) {
+      sel.value = prev;
+    }
+  }
+
+  function renderRunStatusBox(data) {
+    var box = byId("run-status-box");
+    var pollBtn = byId("run-poll-btn");
+    var cancelBtn = byId("run-cancel-btn");
+    if (!box || !data || !data.run) {
+      return;
+    }
+    var run = data.run;
+    activeRunId = run.run_id;
+    box.classList.remove("hidden");
+    pollBtn.classList.remove("hidden");
+    if (run.status === "pending") {
+      cancelBtn.classList.remove("hidden");
+    } else {
+      cancelBtn.classList.add("hidden");
+    }
+
+    clearNode(box);
+    var rows = [
+      ["Run ID", run.run_id],
+      ["Agent", run.agent_id],
+      ["Status", run.status],
+      ["Approval ID", data.approval_id || run.pending_approval_id || "--"],
+      ["Result / Summary", data.response || run.error_summary || run.result_summary || "--"],
+    ];
+    rows.forEach(function (pair) {
+      var row = document.createElement("div");
+      row.className = "kv-row";
+      var lbl = document.createElement("span");
+      lbl.textContent = pair[0];
+      var val = document.createElement("strong");
+      val.textContent = pair[1];
+      row.appendChild(lbl);
+      row.appendChild(val);
+      box.appendChild(row);
+    });
+  }
+
+  function pollRunStatus(runId) {
+    if (!runId) {
+      return;
+    }
+    apiGet("/api/agents/runs/" + encodeURIComponent(runId)).then(function (data) {
+      renderRunStatusBox(data);
+    }).catch(function (err) {
+      if (err && err.code === 401) {
+        showLogin(err.message);
+        return;
+      }
+      showBanner("Failed to fetch run status: " + (err ? err.message : "Unknown error"), true);
+    });
+  }
+
   function renderAgentsList(data) {
     var list = data.agents || [];
+    populateRunAgentSelect(list);
     setText("agents-count", String(list.length) + " total");
     if (!list.length) {
       renderEmptyRow("agents-tbody", 5, "No agents registered.");
@@ -666,6 +756,101 @@
         showLogin(null);
       });
     });
+
+    var runForm = byId("agent-run-form");
+    if (runForm) {
+      runForm.addEventListener("submit", function (evt) {
+        evt.preventDefault();
+        var agentId = byId("run-agent-select").value;
+        var task = byId("run-task-input").value;
+        var submitBtn = byId("run-submit-btn");
+        if (!agentId || !task.trim()) {
+          return;
+        }
+        submitBtn.disabled = true;
+        showBanner(null, false);
+        var idemKey = generateIdempotencyKey();
+        fetch("/api/agents/" + encodeURIComponent(agentId) + "/runs", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken || "",
+            "Idempotency-Key": idemKey,
+          },
+          body: JSON.stringify({ task: task }),
+        }).then(function (resp) {
+          if (resp.status === 401) {
+            var err401 = new Error("Session expired. Please sign in again.");
+            err401.code = 401;
+            throw err401;
+          }
+          return resp.json().catch(function () { return {}; }).then(function (data) {
+            if (!resp.ok) {
+              throw new Error(data.error || ("Run failed (" + resp.status + ")"));
+            }
+            return data;
+          });
+        }).then(function (data) {
+          byId("run-task-input").value = "";
+          renderRunStatusBox(data);
+          return refreshDashboard();
+        }).catch(function (err) {
+          if (err && err.code === 401) {
+            showLogin(err.message);
+            return;
+          }
+          showBanner("Agent run failed: " + (err ? err.message : "Unknown error"), true);
+        }).finally(function () {
+          submitBtn.disabled = false;
+        });
+      });
+    }
+
+    var pollBtn = byId("run-poll-btn");
+    if (pollBtn) {
+      pollBtn.addEventListener("click", function () {
+        pollRunStatus(activeRunId);
+      });
+    }
+
+    var cancelBtn = byId("run-cancel-btn");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", function () {
+        if (!activeRunId) {
+          return;
+        }
+        cancelBtn.disabled = true;
+        fetch("/api/agents/runs/" + encodeURIComponent(activeRunId) + "/cancel", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "X-CSRF-Token": csrfToken || "" },
+        }).then(function (resp) {
+          if (resp.status === 401) {
+            var err401 = new Error("Session expired. Please sign in again.");
+            err401.code = 401;
+            throw err401;
+          }
+          return resp.json().catch(function () { return {}; }).then(function (data) {
+            if (!resp.ok) {
+              throw new Error(data.error || ("Cancel failed (" + resp.status + ")"));
+            }
+            return data;
+          });
+        }).then(function (data) {
+          renderRunStatusBox(data);
+          return refreshDashboard();
+        }).catch(function (err) {
+          if (err && err.code === 401) {
+            showLogin(err.message);
+            return;
+          }
+          showBanner("Cancel failed: " + (err ? err.message : "Unknown error"), true);
+        }).finally(function () {
+          cancelBtn.disabled = false;
+        });
+      });
+    }
   }
 
   document.addEventListener("DOMContentLoaded", bootstrap);

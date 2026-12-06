@@ -11,6 +11,7 @@ from werkzeug.serving import make_server
 from kripa.paper_trading.daily_risk import DailyRiskMonitor
 from kripa.paper_trading.engine import PaperTradingEngine
 from kripa.paper_trading.session import NSEMarketCalendar
+from kripa.web.agent_ops import PendingToolRequestStore, RunIdempotencyStore
 from kripa.web.auth import (
     CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
@@ -67,6 +68,9 @@ def create_app(
     skill_manager=None,
     tool_registry=None,
     approval_repository=None,
+    agent_runtime=None,
+    pending_requests: Optional[PendingToolRequestStore] = None,
+    idempotency_store: Optional[RunIdempotencyStore] = None,
 ) -> Flask:
     """Create the deny-by-default authenticated Flask application."""
     config = auth_config if auth_config is not None else WebAuthConfig.from_env()
@@ -93,6 +97,9 @@ def create_app(
     app.extensions["kripa_skill_manager"] = skill_manager
     app.extensions["kripa_tool_registry"] = tool_registry
     app.extensions["kripa_approval_repository"] = approval_repository
+    app.extensions["kripa_agent_runtime"] = agent_runtime
+    app.extensions["kripa_pending_requests"] = pending_requests or PendingToolRequestStore()
+    app.extensions["kripa_idempotency_store"] = idempotency_store or RunIdempotencyStore()
     app.register_blueprint(paper_bp)
     app.register_blueprint(agents_bp)
 
@@ -254,6 +261,7 @@ def create_server(
     auth_config: Optional[WebAuthConfig] = None,
     session_store: Optional[SessionStore] = None,
     rate_limiter: Optional[LoginRateLimiter] = None,
+    **app_kwargs,
 ):
     """Build a Werkzeug threaded WSGI server defaulting to 127.0.0.1:8080."""
     validated_host = validate_loopback_host(host)
@@ -261,6 +269,7 @@ def create_server(
         auth_config=auth_config,
         session_store=session_store,
         rate_limiter=rate_limiter,
+        **app_kwargs,
     )
     return make_server(validated_host, int(port), app, threaded=True)
 

@@ -4,12 +4,24 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from kripa.agent_manager.contracts import validate_id
 from kripa.agent_manager.registry import AgentNotFoundError, AgentRegistry
+from kripa.agent_manager.runtime import AgentManagerRuntimeRepository, AgentRuntime
 from kripa.agent_manager.skills.manager import SkillManager
 from kripa.agent_manager.store import AgentManagerStore
+from kripa.agent_manager.tools.executor import build_default_tool_executor
 from kripa.agent_manager.tools.registry import ToolRegistry
 from kripa.agent_manager.tools.repositories import (
     AgentManagerApprovalRepository,
     AgentManagerToolRepository,
+)
+from kripa.web.agent_ops import (
+    IdempotencyCapacityError,
+    IdempotencyConflictError,
+    IdempotencyKeyError,
+    PendingRequestCapacityError,
+    PendingToolRequestStore,
+    RunIdempotencyStore,
+    hash_value,
+    validate_idempotency_key,
 )
 
 
@@ -25,6 +37,20 @@ def _get_agent_components():
     tool_registry = ext.get("kripa_tool_registry") or ToolRegistry(repository=tool_repo)
     approval_repo = ext.get("kripa_approval_repository") or AgentManagerApprovalRepository(store=store)
     return store, registry, skills, tool_registry, approval_repo
+
+
+def _get_runtime_components():
+    ext = current_app.extensions
+    store = ext.get("kripa_agent_store") or AgentManagerStore()
+    runtime = ext.get("kripa_agent_runtime")
+    if runtime is None:
+        runtime = AgentRuntime(
+            repository=AgentManagerRuntimeRepository(store=store),
+            tool_executor=build_default_tool_executor(store=store),
+        )
+    pending = ext.get("kripa_pending_requests") or PendingToolRequestStore()
+    idempotency = ext.get("kripa_idempotency_store") or RunIdempotencyStore()
+    return runtime, pending, idempotency
 
 
 def _safe_agent_summary(agent):
@@ -344,3 +370,97 @@ def _toggle_agent_enabled(agent_id, target_enabled: bool):
         ),
         200,
     )
+
+
+@agents_bp.route("/<agent_id>/runs", methods=["POST"])
+def create_and_execute_run(agent_id):
+    try:
+        validate_id(agent_id, "agent_id")
+    except ValueError:
+        return jsonify({"error": "invalid_agent_id"}), 400
+
+    try:
+        idem_key = validate_idempotency_key(request.headers.get("Idempotency-Key"))
+    except IdempotencyKeyError:
+        return jsonify({"error": "invalid_idempotency_key"}), 400
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("task"), str) or not body["task"].strip():
+        return jsonify({"error": "invalid_task"}), 400
+    task = body["task"]
+
+    _store, registry, _skills, _tools, _approvals = _get_agent_components()
+    try:
+        agent = registry.get_agent(agent_id)
+    except AgentNotFoundError:
+        return jsonify({"error": "agent_not_found"}), 404
+    if not agent.enabled:
+        return jsonify({"error": "agent_disabled"}), 409
+
+    runtime, pending_requests, idempotency_store = _get_runtime_components()
+    actor = g.kripa_session.username
+    t_digest = hash_value(task)
+
+    try:
+        is_owner, entry = idempotency_store.begin(actor, idem_key, agent_id, t_digest)
+    except IdempotencyConflictError:
+        return jsonify({"error": "idempotency_key_conflict"}), 409
+    except IdempotencyCapacityError:
+        return jsonify({"error": "idempotency_capacity_exceeded"}), 503
+
+    if not is_owner:
+        if entry.done.wait(timeout=30.0) and entry.payload is not None:
+            replay_payload = dict(entry.payload)
+            replay_payload["idempotent_replay"] = True
+            return jsonify(replay_payload), 200
+        return jsonify({"error": "run_execution_failed"}), 409
+
+    try:
+        result = runtime.run(agent_id, task)
+    except ValueError as exc:
+        idempotency_store.abort(actor, idem_key, exc)
+        return jsonify({"error": "invalid_task"}), 400
+    except Exception as exc:
+        idempotency_store.abort(actor, idem_key, exc)
+        return jsonify({"error": "run_execution_failed"}), 500
+
+    if (
+        result.run.status == "waiting_approval"
+        and result.approval_id
+        and result.pending_tool_request is not None
+    ):
+        try:
+            pending_requests.put(result.run.run_id, result.approval_id, result.pending_tool_request)
+        except PendingRequestCapacityError as exc:
+            idempotency_store.abort(actor, idem_key, exc)
+            return jsonify({"error": "pending_request_capacity_exceeded"}), 503
+
+    payload = {
+        "run": _safe_run_summary(result.run),
+        "response": result.response,
+        "approval_id": result.approval_id,
+        "waiting_approval": result.run.status == "waiting_approval",
+        "idempotent_replay": False,
+    }
+    idempotency_store.complete(actor, idem_key, payload)
+    return jsonify(payload), 201
+
+
+@agents_bp.route("/runs/<run_id>/cancel", methods=["POST"])
+def cancel_run(run_id):
+    try:
+        validate_id(run_id, "run_id")
+    except ValueError:
+        return jsonify({"error": "invalid_run_id"}), 400
+
+    runtime, _pending, _idem = _get_runtime_components()
+    try:
+        cancelled = runtime.cancel_run(run_id)
+    except LookupError:
+        return jsonify({"error": "run_not_found"}), 404
+    except ValueError:
+        return jsonify({"error": "run_cannot_be_cancelled"}), 409
+    except (OSError, TimeoutError):
+        return jsonify({"error": "run_cancel_failed"}), 500
+
+    return jsonify({"run": _safe_run_summary(cancelled)}), 200
