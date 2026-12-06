@@ -392,6 +392,59 @@
       row.appendChild(val);
       body.appendChild(row);
     });
+
+    var actionRow = document.createElement("div");
+    actionRow.className = "kv-row";
+    var actionLabel = document.createElement("span");
+    actionLabel.textContent = "Lifecycle Control";
+    var actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.id = "agent-toggle-btn";
+    actionBtn.className = agent.enabled ? "btn btn-danger" : "btn btn-primary";
+    actionBtn.textContent = agent.enabled ? "Disable Agent" : "Enable Agent";
+    actionBtn.addEventListener("click", function () {
+      toggleAgentEnabled(agent.agent_id, !agent.enabled, actionBtn);
+    });
+    actionRow.appendChild(actionLabel);
+    actionRow.appendChild(actionBtn);
+    body.appendChild(actionRow);
+  }
+
+  function toggleAgentEnabled(agentId, targetEnabled, btn) {
+    var action = targetEnabled ? "enable" : "disable";
+    btn.disabled = true;
+    showBanner(null, false);
+    fetch("/api/agents/" + encodeURIComponent(agentId) + "/" + action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRF-Token": csrfToken || "",
+        "Accept": "application/json",
+      },
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        var err401 = new Error("Session expired. Please sign in again.");
+        err401.code = 401;
+        throw err401;
+      }
+      return resp.json().catch(function () {
+        return {};
+      }).then(function (data) {
+        if (!resp.ok) {
+          throw new Error(data.error || ("Request failed (" + resp.status + ")"));
+        }
+        return data;
+      });
+    }).then(function () {
+      return Promise.all([refreshDashboard(), loadAgentDetail(agentId)]);
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (err && err.code === 401) {
+        showLogin(err.message);
+        return;
+      }
+      showBanner("Agent update failed: " + (err ? err.message : "Unknown error"), true);
+    });
   }
 
   function loadAgentDetail(agentId) {

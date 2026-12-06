@@ -105,6 +105,35 @@ class AgentRegistry:
 
         return self.store.transaction(_mutate)
 
+    def set_enabled(self, agent_id, enabled):
+        """Atomically enable or disable an agent without retiring or deleting it."""
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean.")
+
+        def _mutate(snapshot):
+            self._validate_snapshot_integrity(snapshot)
+            current = self._find(snapshot, agent_id)
+            if current.enabled is enabled:
+                return snapshot, (current, False)
+            updated = replace(current, enabled=enabled)
+            new_snapshot = AgentManagerSnapshot(
+                agents=tuple(updated if item.agent_id == agent_id else item for item in snapshot.agents),
+                runs=snapshot.runs,
+                skills=snapshot.skills,
+                tools=snapshot.tools,
+                approvals=snapshot.approvals,
+                workflows=snapshot.workflows,
+            )
+            return new_snapshot, (updated, True)
+
+        return self.store.transaction(_mutate)
+
+    def enable_agent(self, agent_id):
+        return self.set_enabled(agent_id, True)
+
+    def disable_agent(self, agent_id):
+        return self.set_enabled(agent_id, False)
+
     def _validate_snapshot_integrity(self, snapshot):
         if snapshot.issues:
             raise ValueError("Agent Manager storage is incomplete or unsupported; no changes were made.")

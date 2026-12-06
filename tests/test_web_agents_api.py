@@ -194,14 +194,78 @@ class WebAgentsApiTests(unittest.TestCase):
         client = self._build_client()
         with client.get("/") as html_resp:
             html = html_resp.get_data(as_text=True)
-            self.assertIn("Agent Manager (Read-Only)", html)
+            self.assertIn("Agent Manager", html)
             self.assertIn("Approval Queue", html)
 
         with client.get("/static/app.js") as js_resp:
             js = js_resp.get_data(as_text=True)
             self.assertIn("/api/agents/overview", js)
+            self.assertIn("toggleAgentEnabled", js)
+            self.assertIn('"enable"', js)
+            self.assertIn('"disable"', js)
             self.assertNotIn("innerHTML", js)
             self.assertNotIn("eval(", js)
+
+    def test_agent_enable_disable_auth_csrf_validation_and_conflicts(self):
+        client = self._build_client()
+
+        # Unauthenticated -> 401
+        self.assertEqual(client.post("/api/agents/analyst-1/disable").status_code, 401)
+        self.assertEqual(client.post("/api/agents/analyst-1/enable").status_code, 401)
+
+        csrf = self._login(client)
+
+        # Missing CSRF -> 403
+        self.assertEqual(client.post("/api/agents/analyst-1/disable").status_code, 403)
+        self.assertEqual(client.post("/api/agents/analyst-1/enable").status_code, 403)
+
+        # Invalid & missing IDs -> 400 / 404
+        self.assertEqual(
+            client.post("/api/agents/bad id!/disable", headers={CSRF_HEADER_NAME: csrf}).status_code,
+            400,
+        )
+        self.assertEqual(
+            client.post("/api/agents/missing-agent/disable", headers={CSRF_HEADER_NAME: csrf}).status_code,
+            404,
+        )
+
+        # Disable active agent -> 200, reversible, preserves fields
+        dis = client.post("/api/agents/analyst-1/disable", headers={CSRF_HEADER_NAME: csrf})
+        self.assertEqual(dis.status_code, 200)
+        dis_json = dis.get_json()
+        self.assertFalse(dis_json["agent"]["enabled"])
+        self.assertEqual(dis_json["actor"], "nitin")
+        self.assertEqual(dis_json["agent"]["skill_ids"], ["skill-alpha"])
+        self.assertEqual(dis_json["agent"]["tool_ids"], ["utc_time"])
+
+        # Duplicate disable -> 409 conflict
+        dup_dis = client.post("/api/agents/analyst-1/disable", headers={CSRF_HEADER_NAME: csrf})
+        self.assertEqual(dup_dis.status_code, 409)
+        self.assertEqual(dup_dis.get_json()["error"], "agent_already_disabled")
+
+        # Re-enable disabled agent -> 200
+        en = client.post("/api/agents/analyst-1/enable", headers={CSRF_HEADER_NAME: csrf})
+        self.assertEqual(en.status_code, 200)
+        self.assertTrue(en.get_json()["agent"]["enabled"])
+        self.assertEqual(en.get_json()["actor"], "nitin")
+
+        # Duplicate enable -> 409 conflict
+        dup_en = client.post("/api/agents/analyst-1/enable", headers={CSRF_HEADER_NAME: csrf})
+        self.assertEqual(dup_en.status_code, 409)
+        self.assertEqual(dup_en.get_json()["error"], "agent_already_enabled")
+
+    def test_concurrent_disable_updates_safely(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _worker(_idx):
+            _, changed = self.registry.disable_agent("analyst-1")
+            return changed
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(_worker, range(6)))
+
+        self.assertEqual(sum(1 for r in results if r), 1)
+        self.assertFalse(self.registry.get_agent("analyst-1").enabled)
 
 
 if __name__ == "__main__":

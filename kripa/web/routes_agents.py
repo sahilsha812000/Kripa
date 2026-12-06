@@ -1,6 +1,6 @@
 """Authenticated, strictly read-only Agent Manager API endpoints (Stage D2C)."""
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from kripa.agent_manager.contracts import validate_id
 from kripa.agent_manager.registry import AgentNotFoundError, AgentRegistry
@@ -300,3 +300,47 @@ def get_agent(agent_id):
     detail["assigned_skills"] = assigned_skills
     detail["granted_tools"] = granted_tools
     return jsonify({"agent": detail}), 200
+
+
+@agents_bp.route("/<agent_id>/enable", methods=["POST"])
+def enable_agent(agent_id):
+    return _toggle_agent_enabled(agent_id, True)
+
+
+@agents_bp.route("/<agent_id>/disable", methods=["POST"])
+def disable_agent(agent_id):
+    return _toggle_agent_enabled(agent_id, False)
+
+
+def _toggle_agent_enabled(agent_id, target_enabled: bool):
+    try:
+        validate_id(agent_id, "agent_id")
+    except ValueError:
+        return jsonify({"error": "invalid_agent_id"}), 400
+
+    _store, registry, _skills, _tools, _approvals = _get_agent_components()
+    try:
+        updated, changed = (
+            registry.enable_agent(agent_id)
+            if target_enabled
+            else registry.disable_agent(agent_id)
+        )
+    except AgentNotFoundError:
+        return jsonify({"error": "agent_not_found"}), 404
+    except (ValueError, TimeoutError, OSError):
+        return jsonify({"error": "agent_update_failed"}), 409
+
+    if not changed:
+        err = "agent_already_enabled" if target_enabled else "agent_already_disabled"
+        return jsonify({"error": err}), 409
+
+    actor = g.kripa_session.username if getattr(g, "kripa_session", None) else None
+    return (
+        jsonify(
+            {
+                "agent": _safe_agent_summary(updated),
+                "actor": actor,
+            }
+        ),
+        200,
+    )
