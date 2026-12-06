@@ -1,10 +1,11 @@
 """Flask + Werkzeug HTTP server for Kripa Stage D (Phase D1: Auth & Core Server)."""
 
 import argparse
+import os
 import sys
 from typing import Optional
 
-from flask import Flask, g, jsonify, make_response, request
+from flask import Flask, g, jsonify, make_response, request, send_from_directory
 from werkzeug.serving import make_server
 
 from kripa.paper_trading.daily_risk import DailyRiskMonitor
@@ -41,10 +42,13 @@ def validate_loopback_host(host: str) -> str:
     return host.strip()
 
 _PUBLIC_ROUTES = frozenset({
+    ("GET", "/"),
     ("GET", "/api/health"),
     ("POST", "/api/auth/login"),
 })
+_PUBLIC_STATIC_PREFIX = "/static/"
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 
 def create_app(
@@ -67,7 +71,7 @@ def create_app(
     limiter = rate_limiter or LoginRateLimiter()
     authenticator = PasswordAuthenticator(config)
 
-    app = Flask("kripa.web")
+    app = Flask("kripa.web", static_folder=_STATIC_DIR, static_url_path="/static")
     app.config["JSON_SORT_KEYS"] = True
     app.extensions["kripa_auth_config"] = config
     app.extensions["kripa_sessions"] = sessions
@@ -84,6 +88,8 @@ def create_app(
     def _enforce_auth_and_csrf():
         g.kripa_session = None
         if (request.method, request.path) in _PUBLIC_ROUTES:
+            return None
+        if request.method == "GET" and request.path.startswith(_PUBLIC_STATIC_PREFIX):
             return None
 
         session_id = request.cookies.get(SESSION_COOKIE_NAME)
@@ -104,7 +110,15 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self'; script-src 'self'; "
+            "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        )
         return response
+
+    @app.route("/", methods=["GET"])
+    def dashboard_index():
+        return send_from_directory(_STATIC_DIR, "index.html")
 
     @app.route("/api/health", methods=["GET"])
     def health():

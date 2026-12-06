@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kripa — NSE Paper Trading Terminal</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Login Screen -->
+    <main id="login-view" class="login-container">
+      <section class="login-card">
+        <div class="brand-row">
+          <span class="badge badge-paper">PAPER TRADING ONLY</span>
+          <span class="badge badge-nse">NSE INDIA</span>
+        </div>
+        <h1>Kripa Terminal</h1>
+        <p class="muted">Authenticated read-only paper trading monitor. Virtual INR only.</p>
+        <form id="login-form" autocomplete="off">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" required autocomplete="username">
+
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password">
+
+          <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+          <button id="login-submit" type="submit" class="btn btn-primary">Sign In</button>
+        </form>
+      </section>
+    </main>
+
+    <!-- Authenticated Read-Only Dashboard -->
+    <div id="dashboard-view" class="hidden">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="brand-title">KRIPA</span>
+          <span class="badge badge-paper" id="paper-only-badge">PAPER TRADING ONLY — VIRTUAL INR</span>
+          <span class="badge badge-neutral" id="session-badge">SESSION: --</span>
+        </div>
+        <div class="topbar-right">
+          <span class="meta-text" id="ist-clock">IST: --</span>
+          <span class="meta-text" id="auth-user">User: --</span>
+          <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+          <a id="csv-export-link" href="/api/paper/trades.csv" class="btn btn-secondary" download="kripa_paper_trades.csv">Export CSV</a>
+          <button id="logout-btn" type="button" class="btn btn-danger">Logout</button>
+        </div>
+      </header>
+
+      <div id="global-banner" class="banner hidden" role="status"></div>
+
+      <main class="dashboard-grid">
+        <!-- Section 2: Overview -->
+        <section class="panel panel-wide" aria-labelledby="sec-overview">
+          <div class="panel-header">
+            <h2 id="sec-overview">Overview</h2>
+            <span class="muted" id="last-updated">Loading...</span>
+          </div>
+          <div class="kpi-grid" id="overview-grid">
+            <div class="kpi-card"><span class="kpi-label">Starting Capital</span><span class="kpi-value" id="kpi-initial">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Available Cash</span><span class="kpi-value" id="kpi-cash">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Portfolio Value</span><span class="kpi-value" id="kpi-portfolio">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Total Equity</span><span class="kpi-value" id="kpi-equity">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Realized P&amp;L</span><span class="kpi-value" id="kpi-realized">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Unrealized P&amp;L</span><span class="kpi-value" id="kpi-unrealized">--</span></div>
+            <div class="kpi-card"><span class="kpi-label">Today's P&amp;L</span><span class="kpi-value" id="kpi-today">--</span></div>
+          </div>
+        </section>
+
+        <!-- Section 5: Risk Monitor -->
+        <section class="panel" aria-labelledby="sec-risk">
+          <div class="panel-header">
+            <h2 id="sec-risk">Daily Risk Monitor</h2>
+            <span class="badge" id="risk-status-badge">--</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row"><span>Warning Threshold</span><strong id="risk-warning">--</strong></div>
+            <div class="kv-row"><span>Cutoff Threshold</span><strong id="risk-cutoff">--</strong></div>
+            <div class="kv-row"><span>Combined Daily P&amp;L</span><strong id="risk-daily-pnl">--</strong></div>
+            <div class="kv-row"><span>Remaining Allowance</span><strong id="risk-allowance">--</strong></div>
+            <div class="kv-row"><span>BUY Permission</span><strong id="risk-buy-perm">--</strong></div>
+          </div>
+          <div class="risk-bar-track" aria-hidden="true">
+            <div id="risk-bar-fill" class="risk-bar-fill"></div>
+          </div>
+          <p id="risk-message" class="muted small-note"></p>
+        </section>
+
+        <!-- Section 7: Market Status -->
+        <section class="panel" aria-labelledby="sec-market">
+          <div class="panel-header">
+            <h2 id="sec-market">Market &amp; System Status</h2>
+            <span class="badge" id="md-health-badge">--</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row"><span>NSE Session</span><strong id="status-session">--</strong></div>
+            <div class="kv-row"><span>Next Market Open</span><strong id="status-next-open">--</strong></div>
+            <div class="kv-row"><span>Market Data Source</span><strong id="status-md-source">--</strong></div>
+            <div class="kv-row"><span>Last Data Update</span><strong id="status-md-updated">--</strong></div>
+            <div class="kv-row"><span>Scheduler Cycles</span><strong id="status-cycles">--</strong></div>
+            <div class="kv-row"><span>Execution Mode</span><strong id="status-mode">PAPER ONLY (NO REAL BROKER)</strong></div>
+          </div>
+        </section>
+
+        <!-- Section 6: Performance & Native SVG Chart -->
+        <section class="panel panel-wide" aria-labelledby="sec-performance">
+          <div class="panel-header">
+            <h2 id="sec-performance">Performance Summary</h2>
+            <span class="muted" id="perf-window">--</span>
+          </div>
+          <div class="perf-layout">
+            <div class="kv-list">
+              <div class="kv-row"><span>Daily Starting Capital</span><strong id="perf-day-start">--</strong></div>
+              <div class="kv-row"><span>Daily Ending Capital</span><strong id="perf-day-end">--</strong></div>
+              <div class="kv-row"><span>Daily Trades (W / L)</span><strong id="perf-day-trades">--</strong></div>
+              <div class="kv-row"><span>7-Day Net Return</span><strong id="perf-net-return">--</strong></div>
+              <div class="kv-row"><span>Win Rate</span><strong id="perf-win-rate">--</strong></div>
+              <div class="kv-row"><span>Max Drawdown</span><strong id="perf-max-dd">--</strong></div>
+            </div>
+            <div class="chart-box">
+              <div class="chart-title">Capital &amp; P&amp;L Breakdown (INR)</div>
+              <svg id="performance-svg" viewBox="0 0 420 150" role="img" aria-label="Portfolio performance breakdown chart"></svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 3: Open Positions -->
+        <section class="panel panel-wide" aria-labelledby="sec-positions">
+          <div class="panel-header">
+            <h2 id="sec-positions">Open Positions</h2>
+            <span class="muted" id="positions-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Avg Price</th>
+                  <th class="num">Current Price</th>
+                  <th class="num">Position Value</th>
+                  <th class="num">Unrealized P&amp;L</th>
+                  <th class="num">Stop Loss</th>
+                </tr>
+              </thead>
+              <tbody id="positions-tbody">
+                <tr><td colspan="7" class="empty-cell">Loading positions...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Section 4: Trade History -->
+        <section class="panel panel-wide" aria-labelledby="sec-trades">
+          <div class="panel-header">
+            <h2 id="sec-trades">Trade History</h2>
+            <span class="muted" id="trades-count">0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Side</th>
+                  <th>Symbol</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Price</th>
+                  <th class="num">Charges</th>
+                  <th class="num">Realized P&amp;L</th>
+                  <th>Timestamp (IST)</th>
+                </tr>
+              </thead>
+              <tbody id="trades-tbody">
+                <tr><td colspan="7" class="empty-cell">Loading trades...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
