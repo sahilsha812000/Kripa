@@ -7,6 +7,9 @@ from typing import Optional
 from flask import Flask, g, jsonify, make_response, request
 from werkzeug.serving import make_server
 
+from kripa.paper_trading.daily_risk import DailyRiskMonitor
+from kripa.paper_trading.engine import PaperTradingEngine
+from kripa.paper_trading.session import NSEMarketCalendar
 from kripa.web.auth import (
     CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
@@ -17,6 +20,7 @@ from kripa.web.auth import (
     SessionStore,
     WebAuthConfig,
 )
+from kripa.web.routes_paper import paper_bp
 
 
 DEFAULT_HOST = "127.0.0.1"
@@ -47,8 +51,14 @@ def create_app(
     auth_config: Optional[WebAuthConfig] = None,
     session_store: Optional[SessionStore] = None,
     rate_limiter: Optional[LoginRateLimiter] = None,
+    paper_engine: Optional[PaperTradingEngine] = None,
+    daily_risk_monitor: Optional[DailyRiskMonitor] = None,
+    market_calendar: Optional[NSEMarketCalendar] = None,
+    paper_scheduler=None,
+    market_data_engine=None,
+    paper_clock=None,
 ) -> Flask:
-    """Create the deny-by-default authenticated Flask application (Phase D1)."""
+    """Create the deny-by-default authenticated Flask application."""
     config = auth_config if auth_config is not None else WebAuthConfig.from_env()
     if not isinstance(config, WebAuthConfig):
         raise AuthConfigError("auth_config must be a WebAuthConfig instance.")
@@ -62,6 +72,13 @@ def create_app(
     app.extensions["kripa_auth_config"] = config
     app.extensions["kripa_sessions"] = sessions
     app.extensions["kripa_rate_limiter"] = limiter
+    app.extensions["kripa_paper_engine"] = paper_engine or PaperTradingEngine()
+    app.extensions["kripa_daily_risk_monitor"] = daily_risk_monitor or DailyRiskMonitor(clock=paper_clock)
+    app.extensions["kripa_market_calendar"] = market_calendar or NSEMarketCalendar()
+    app.extensions["kripa_paper_scheduler"] = paper_scheduler
+    app.extensions["kripa_market_data_engine"] = market_data_engine
+    app.extensions["kripa_paper_clock"] = paper_clock
+    app.register_blueprint(paper_bp)
 
     @app.before_request
     def _enforce_auth_and_csrf():
