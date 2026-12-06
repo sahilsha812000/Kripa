@@ -29,8 +29,12 @@ def main(argv=None) -> int:
         from kripa.model_arena.cli import run_arena
 
         return run_arena(arguments[1:])
+    if arguments and arguments[0] == "paper":
+        from kripa.paper_trading.cli import run_paper
+
+        return run_paper(arguments[1:])
     if arguments:
-        print("Usage: python -m kripa [agents <list|create|show|update|retire|run> ... | models report | router status [--refresh] | arena [gemini groq openrouter ollama ...]]")
+        print("Usage: python -m kripa [agents <list|create|show|update|retire|run> ... | models report | router status [--refresh] | arena [gemini groq openrouter ollama ...] | paper <init|reset|buy|sell|status|history|check|quote> ...]")
         return 2
     try:
         settings = get_settings()
